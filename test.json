@@ -1,0 +1,16 @@
+[
+  {
+    "testCaseId": "tsc",
+    "input": {
+      "workspaceDir": "a64c8a-simple",
+      "payload": "npx tsc --noEmit"
+    }
+  },
+  {
+    "testCaseId": "genkit-flowRun",
+    "input": {
+      "workspaceDir": "a64c8a-simple",
+      "payload": "genkit flow:run recipeGenerator '\"Something that is healthy, low-effort and simple to make\"'"
+    }
+  }
+]

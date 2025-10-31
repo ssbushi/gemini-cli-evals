@@ -2,6 +2,32 @@ import { ai } from "./genkit";
 import { BaseEvalDataPoint, EvalResponse } from "genkit/evaluator";
 import { spawn } from "child_process";
 
+export const compilesEval = ai.defineEvaluator(
+  {
+    name: `clix/compiles`,
+    displayName: "Compiles success",
+    definition: "Checks if a TS app compiles",
+    isBilled: false,
+  },
+  async (datapoint: BaseEvalDataPoint) => {
+    const workspaceDir = (datapoint.output as any)?.workspaceDir;
+    const { score, message } = await commandSuccess({
+      workspaceDir,
+      payload: "npx tsc --noEmit",
+    });
+
+    return {
+      testCaseId: datapoint.testCaseId,
+      evaluation: {
+        score,
+        details: {
+          reasoning: message,
+        },
+      },
+    };
+  }
+);
+
 export const commandSuccessEval = ai.defineEvaluator(
   {
     name: `clix/commandSuccess`,
@@ -67,6 +93,10 @@ export const commandSuccess = async (params: {
     cwd: workspaceDir,
     stdio: ["ignore", "pipe", "pipe"],
     shell: true,
+    env: {
+      ...process.env,
+      GENKIT_ENV: "prod",
+    },
   });
 
   let stdout = "";

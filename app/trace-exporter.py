@@ -36,7 +36,7 @@ def main():
 
     synth_trace = {}
 
-    print(f"Creating trace id: {top_trace_id}")
+    print(f"TRACE_ID:{top_trace_id}")
     synth_trace["traceId"] = top_trace_id
     synth_spans = {}
 

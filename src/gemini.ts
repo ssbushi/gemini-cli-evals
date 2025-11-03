@@ -102,13 +102,12 @@ function startGenkitTelemetry(
         const match = line.match(/Telemetry API running on (http:\/\/[^\s]+)/);
         if (match) {
           const telemetryApiUrl = match[1];
-          const otlpEndpoint = `${telemetryApiUrl}/api/otlp`;
-          console.log(`✅ Genkit telemetry running on: ${otlpEndpoint}`);
+          console.log(`✅ Genkit telemetry running on: ${telemetryApiUrl}`);
           clearTimeout(timeout);
           // Unsubscribe listeners
           genkitProcess.stdout.removeListener("data", findUrl);
           genkitProcess.stderr.removeListener("data", findUrl);
-          resolve(otlpEndpoint);
+          resolve(telemetryApiUrl);
           return true;
         }
       }
@@ -308,6 +307,41 @@ async function processGeminiOutput(
   return { output: "EMPTY", stats };
 }
 
+async function runTraceExporter(
+  workspaceDir: string,
+  otlpEndpoint: string
+): Promise<void> {
+  console.log("Runinng trace exporter...........");
+  const traceExporterScript = "trace-exporter.py";
+  try {
+    console.log("python3", [traceExporterScript, otlpEndpoint], {
+      cwd: workspaceDir,
+      stdio: "pipe",
+    });
+    const pythonProcess = spawn(
+      "python3",
+      [traceExporterScript, otlpEndpoint],
+      {
+        cwd: workspaceDir,
+        stdio: "pipe",
+      }
+    );
+    pythonProcess.stdout.on("data", (data) => {
+      console.log(`[TraceExporter] ${data}`);
+    });
+    pythonProcess.stderr.on("data", (data) => {
+      console.error(`[TraceExporter] ${data}`);
+    });
+    await new Promise<void>((resolve) => {
+      pythonProcess.on("close", () => resolve());
+    });
+  } catch (error: any) {
+    if (error.code !== "ENOENT") {
+      console.error("Error running trace-exporter.py", error);
+    }
+  }
+}
+
 export class GeminiAgentRunner {
   stream(sendChunk: StreamingCallback<string>, chunk: Buffer) {
     const bufString = chunk.toString("utf-8");
@@ -345,10 +379,13 @@ export class GeminiAgentRunner {
             settingsFile
           );
 
-          const otlpEndpoint = await startGenkitTelemetry(options.workspaceDir);
-          if (!otlpEndpoint) {
+          const telemetryApiUrl = await startGenkitTelemetry(
+            options.workspaceDir
+          );
+          if (!telemetryApiUrl) {
             throw new Error("Could not find Genkit telemetry URL");
           }
+          const otlpEndpoint = `${telemetryApiUrl}/api/otlp`;
 
           settings.telemetry = {
             enabled: true,
@@ -373,6 +410,11 @@ export class GeminiAgentRunner {
                 this.stream(options.sendChunk, chunk);
               }
             }
+          );
+
+          await runTraceExporter(
+            options.workspaceDir,
+            process.env["GENKIT_TELEMETRY_SERVER"]!
           );
 
           const result = await processGeminiOutput(

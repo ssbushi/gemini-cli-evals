@@ -81,7 +81,7 @@ export const runAgent = ai.defineFlow(
     console.log(`-- Running agent: ${agent} ---\n`);
     let fileContent;
     try {
-      await agent.run(runnerOpts);
+      const agentResponse = await agent.run(runnerOpts);
       fileContent = await fs.readFile(
         path.resolve(testWorkspace, "src", "index.ts"),
         "utf-8"
@@ -95,7 +95,7 @@ export const runAgent = ai.defineFlow(
       clearTimeout(timeout);
     }
 
-    await ai.run("agent-out", test.prompt, async (p): Promise<string> => {
+    await ai.run("code-output", test.prompt, async (p): Promise<string> => {
       return fileContent;
     });
 

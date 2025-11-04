@@ -27,6 +27,7 @@ export interface AgentRunnerResponse {
   output?: string;
   /** usage information about the run, only provided on last chunk */
   stats?: any;
+  traceId?: string;
 }
 
 async function prepareWorkspace(
@@ -310,7 +311,7 @@ async function processGeminiOutput(
 async function runTraceExporter(
   workspaceDir: string,
   otlpEndpoint: string
-): Promise<void> {
+): Promise<string | undefined> {
   console.log("Runinng trace exporter...........");
   const traceExporterScript = "trace-exporter.py";
   try {
@@ -326,19 +327,33 @@ async function runTraceExporter(
         stdio: "pipe",
       }
     );
+    let stdout = "";
     pythonProcess.stdout.on("data", (data) => {
+      stdout += data.toString();
       console.log(`[TraceExporter] ${data}`);
     });
     pythonProcess.stderr.on("data", (data) => {
       console.error(`[TraceExporter] ${data}`);
     });
-    await new Promise<void>((resolve) => {
-      pythonProcess.on("close", () => resolve());
+    return new Promise<string | undefined>((resolve) => {
+      pythonProcess.on("close", (code) => {
+        if (code !== 0) {
+          resolve(undefined);
+          return;
+        }
+        const match = stdout.match(/TRACE_ID:(\w+)/);
+        if (match) {
+          resolve(match[1]);
+        } else {
+          resolve(undefined);
+        }
+      });
     });
   } catch (error: any) {
     if (error.code !== "ENOENT") {
       console.error("Error running trace-exporter.py", error);
     }
+    return undefined;
   }
 }
 
@@ -412,7 +427,7 @@ export class GeminiAgentRunner {
             }
           );
 
-          await runTraceExporter(
+          const traceId = await runTraceExporter(
             options.workspaceDir,
             process.env["GENKIT_TELEMETRY_SERVER"]!
           );
@@ -433,7 +448,7 @@ export class GeminiAgentRunner {
           }
 
           // Return output to track in custom span
-          return { done: true, output: result.output, stats };
+          return { done: true, output: result.output, stats, traceId };
         } finally {
           // await fs.rm(geminiDir, { recursive: true, force: true });
         }

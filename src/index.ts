@@ -80,8 +80,9 @@ export const runAgent = ai.defineFlow(
     };
     console.log(`-- Running agent: ${agent} ---\n`);
     let fileContent;
+    let agentResponse;
     try {
-      const agentResponse = await agent.run(runnerOpts);
+      agentResponse = await agent.run(runnerOpts);
       fileContent = await fs.readFile(
         path.resolve(testWorkspace, "src", "index.ts"),
         "utf-8"
@@ -103,6 +104,9 @@ export const runAgent = ai.defineFlow(
     return {
       workspaceDir: testWorkspace,
       success,
+      "genkit:ai:internal": {
+        traceId: agentResponse?.traceId,
+      },
     };
   }
 );

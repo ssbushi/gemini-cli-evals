@@ -8,7 +8,7 @@ import { ai } from "./genkit";
 export * from "./genkit";
 export * from "./eval-actions";
 
-const TercaTestSchema = z.object({
+const TestSchema = z.object({
   name: z.string(),
   description: z.string().optional(),
   preamble: z.string().optional(),
@@ -19,26 +19,13 @@ const TercaTestSchema = z.object({
 const RunAgentInputSchema = z.object({
   workspaceDir: z.string(),
   control: z.boolean().optional(),
-  test: TercaTestSchema,
+  test: TestSchema,
 });
 
 const RunAgentOutputSchema = z.object({
   workspaceDir: z.string(),
   success: z.boolean(),
 });
-
-export const dummyTest = ai.defineFlow(
-  {
-    name: "dummyTest",
-  },
-  async (input) => {
-    return input;
-  }
-);
-
-// const PREAMABLE = `\n=== Tips:
-//   - Flows can be run as functions, eg: 'const result = await myFlow(...)'
-//   - Don't use the genkit CLI commands ('genkit start/flow:run/...') to test your changes. Stick to the instructed command\n`;
 
 const POSTAMBLE = `\n=== Additional Instructions
   - check for typescript errors using \`npx tsc --noEmit\`
@@ -51,17 +38,15 @@ export const runAgent = ai.defineFlow(
     inputSchema: RunAgentInputSchema,
     outputSchema: RunAgentOutputSchema,
   },
-  async (input, { sendChunk }) => {
+  async (input, { sendChunk, trace }) => {
     const invocationId = uuid().substring(0, 6);
     const agent = new GeminiAgentRunner();
     const test = input.test;
     const testId = `${invocationId}-${test.name}`;
     let success = false;
 
-    await ai.run("setup-workspace", async (): Promise<void> => {
-      await fs.cp(input.workspaceDir, path.resolve(testId), {
-        recursive: true,
-      });
+    await fs.cp(input.workspaceDir, path.resolve(testId), {
+      recursive: true,
     });
     const testWorkspace = testId;
 
@@ -74,11 +59,12 @@ export const runAgent = ai.defineFlow(
       ai,
       workspaceDir: testWorkspace,
       signal: controller.signal,
-      control: input.control ?? false,
       prompt: JSON.stringify(test.prompt + (test.postamble ?? POSTAMBLE)),
       sendChunk,
+      spanId: trace.spanId,
+      traceId: trace.traceId,
     };
-    console.log(`-- Running agent: ${agent} ---\n`);
+    console.log(`--- Running agent ---`);
     let fileContent;
     let agentResponse;
     try {
@@ -89,28 +75,25 @@ export const runAgent = ai.defineFlow(
       );
       success = true;
     } catch (e) {
-      console.log(e);
       success = false;
       fileContent = "FILE NOT FOUND";
     } finally {
       clearTimeout(timeout);
     }
 
-    await ai.run("code-output", test.prompt, async (p): Promise<string> => {
+    await ai.run("index-content", test.prompt, async (_): Promise<string> => {
       return fileContent;
     });
 
-    console.log(`\n--- End of agent: ${agent} ---`);
+    console.log(`\n--- End of agent ---`);
     return {
       workspaceDir: testWorkspace,
       success,
-      "genkit:ai:internal": {
-        traceId: agentResponse?.traceId,
-      },
     };
   }
 );
 
+/** Dummy wrapper to mark these as "control" */
 export const runAgentControl = ai.defineFlow(
   {
     name: "runAgentControl",
@@ -118,6 +101,6 @@ export const runAgentControl = ai.defineFlow(
     outputSchema: RunAgentOutputSchema,
   },
   async (input, { sendChunk }) => {
-    return await runAgent({ ...input, control: true }, { onChunk: sendChunk });
+    return await runAgent({ ...input }, { onChunk: sendChunk });
   }
 );

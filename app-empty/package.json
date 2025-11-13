@@ -1,11 +1,11 @@
 {
-  "name": "app",
+  "name": "app-ng",
   "version": "1.0.0",
-  "description": "Genkit scaffolding app",
+  "description": "Empty TS app",
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "dev": "tsx --watch src/index.ts"
+    "dev": "tsx src/index.ts"
   },
   "keywords": [],
   "author": "",

@@ -1,5 +1,5 @@
 import { ai } from "./genkit";
-import { BaseEvalDataPoint, EvalResponse } from "genkit/evaluator";
+import { BaseEvalDataPoint } from "genkit/evaluator";
 import { spawn } from "child_process";
 
 export const compilesEval = ai.defineEvaluator(

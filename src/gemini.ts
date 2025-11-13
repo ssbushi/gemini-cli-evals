@@ -2,23 +2,16 @@ import { spawn } from "child_process";
 import fs from "fs/promises";
 import { Genkit, StreamingCallback } from "genkit";
 import path from "path";
+import { parseTelemetryLog } from "./utils";
 
 export interface AgentRunnerOptions {
   ai: Genkit;
   workspaceDir: string;
   prompt: string;
   signal?: AbortSignal;
-  control?: boolean;
   sendChunk?: StreamingCallback<string>;
-  rulesFile?: string;
-}
-
-export interface AgentRunnerProgress {
-  done?: boolean;
-  exitCode?: number;
-  output?: string;
-  /** usage information about the run, only provided on last chunk */
-  stats?: any;
+  traceId: string;
+  spanId: string;
 }
 
 export interface AgentRunnerResponse {
@@ -30,14 +23,14 @@ export interface AgentRunnerResponse {
   traceId?: string;
 }
 
-async function prepareWorkspace(
-  options: AgentRunnerOptions,
+async function prepareForGemini(
   geminiDir: string,
   artifactsDir: string,
-  settingsFile: string
+  otlpEndpoint: string
 ) {
   await fs.mkdir(geminiDir, { recursive: true });
   await fs.mkdir(artifactsDir, { recursive: true });
+  const settingsFile = path.join(geminiDir, "settings.json");
 
   let settings: any = {};
   try {
@@ -48,121 +41,13 @@ async function prepareWorkspace(
     }
   }
 
-  if (options.rulesFile) {
-    const rulesBasename = path.basename(options.rulesFile);
-    const rulesDest = path.join(options.workspaceDir, rulesBasename);
-    await fs.copyFile(options.rulesFile, rulesDest);
-
-    settings.context ??= {};
-    if (!settings.context.fileName) {
-      settings.context.fileName = rulesBasename;
-    } else {
-      const filenames = Array.isArray(settings.context.fileName)
-        ? settings.context.fileName
-        : [settings.context.fileName];
-      if (!filenames.includes(rulesBasename)) {
-        filenames.push(rulesBasename);
-      }
-      settings.context.fileName = filenames;
-    }
-  }
-  return settings;
-}
-
-function startGenkitTelemetry(
-  workspaceDir: string
-): Promise<string | undefined> {
-  const genkitProcess = spawn(
-    "npx",
-    ["-y", "genkit-cli", "start", "--non-interactive"],
-    {
-      cwd: workspaceDir,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: {
-        ...process.env,
-        GENKIT_TELEMETRY_SERVER: "",
-        NODE_NO_READLINE: "1",
-        PYTHONUNBUFFERED: "1",
-      },
-    }
-  );
-
-  return new Promise<string | undefined>((resolve) => {
-    const timeout = setTimeout(() => {
-      console.log("⏱️ Timeout waiting for Genkit telemetry URL");
-      genkitProcess.kill();
-      resolve(undefined);
-    }, 30000);
-
-    let buffer = "";
-    const findUrl = (data: Buffer) => {
-      buffer += data.toString();
-      console.log(`[Genkit] ${data.toString()}`);
-      const lines = buffer.split(/\r?\n/);
-      for (const line of lines) {
-        const match = line.match(/Telemetry API running on (http:\/\/[^\s]+)/);
-        if (match) {
-          const telemetryApiUrl = match[1];
-          console.log(`✅ Genkit telemetry running on: ${telemetryApiUrl}`);
-          clearTimeout(timeout);
-          // Unsubscribe listeners
-          genkitProcess.stdout.removeListener("data", findUrl);
-          genkitProcess.stderr.removeListener("data", findUrl);
-          resolve(telemetryApiUrl);
-          return true;
-        }
-      }
-      buffer = lines[lines.length - 1];
-      return false;
-    };
-
-    genkitProcess.stdout.on("data", findUrl);
-    genkitProcess.stderr.on("data", findUrl);
-
-    genkitProcess.on("close", (code) => {
-      console.log(`Genkit process exited with code ${code}`);
-      clearTimeout(timeout);
-      resolve(undefined);
-    });
-
-    genkitProcess.on("error", (err) => {
-      console.error("Failed to start Genkit process:", err);
-      clearTimeout(timeout);
-      resolve(undefined);
-    });
-  });
-}
-
-async function disableGenkitExtension(workspaceDir: string): Promise<void> {
-  const control = spawn(
-    "gemini",
-    ["extensions", "disable", "genkit", "--scope=workspace"],
-    {
-      cwd: workspaceDir,
-      stdio: ["pipe", "pipe", "pipe"],
-    }
-  );
-  let stdout = "";
-  let stderr = "";
-  control.stdout?.on("data", (data) => {
-    stdout += data.toString();
-    console.log("[Control STDOUT] --- ", data.toString());
-  });
-  control.stderr?.on("data", (data) => {
-    stderr += data.toString();
-    console.log("[Control STDERR] --- ", data.toString());
-  });
-
-  const exitCode = await new Promise<number>((resolve) => {
-    control.on("close", resolve);
-  });
-
-  console.log("Control exit code: ", exitCode);
-  if (exitCode !== 0) {
-    throw new Error(
-      `Error enforcing control. stdout: ${stdout}, stderr: ${stderr}`
-    );
-  }
+  settings.telemetry = {
+    enabled: true,
+    target: "local",
+    otlpEndpoint,
+    otlpProtocol: "http",
+  };
+  await fs.writeFile(settingsFile, JSON.stringify(settings, null, 2));
 }
 
 async function runGemini(
@@ -188,11 +73,13 @@ async function runGemini(
 
   child.stdout?.on("data", (chunk: Buffer) => {
     stdoutChunks.push(chunk);
+    console.log("chunk out");
     console.log(chunk.toString("utf-8"));
     onChunk(chunk);
   });
   child.stderr?.on("data", (chunk: Buffer) => {
     stderrChunks.push(chunk);
+    console.log("chunk err");
     console.log(chunk.toString("utf-8"));
     onChunk(chunk);
   });
@@ -308,55 +195,6 @@ async function processGeminiOutput(
   return { output: "EMPTY", stats };
 }
 
-async function runTraceExporter(
-  workspaceDir: string,
-  otlpEndpoint: string
-): Promise<string | undefined> {
-  console.log("Runinng trace exporter...........");
-  const traceExporterScript = "trace-exporter.py";
-  try {
-    console.log("python3", [traceExporterScript, otlpEndpoint], {
-      cwd: workspaceDir,
-      stdio: "pipe",
-    });
-    const pythonProcess = spawn(
-      "python3",
-      [traceExporterScript, otlpEndpoint],
-      {
-        cwd: workspaceDir,
-        stdio: "pipe",
-      }
-    );
-    let stdout = "";
-    pythonProcess.stdout.on("data", (data) => {
-      stdout += data.toString();
-      console.log(`[TraceExporter] ${data}`);
-    });
-    pythonProcess.stderr.on("data", (data) => {
-      console.error(`[TraceExporter] ${data}`);
-    });
-    return new Promise<string | undefined>((resolve) => {
-      pythonProcess.on("close", (code) => {
-        if (code !== 0) {
-          resolve(undefined);
-          return;
-        }
-        const match = stdout.match(/TRACE_ID:(\w+)/);
-        if (match) {
-          resolve(match[1]);
-        } else {
-          resolve(undefined);
-        }
-      });
-    });
-  } catch (error: any) {
-    if (error.code !== "ENOENT") {
-      console.error("Error running trace-exporter.py", error);
-    }
-    return undefined;
-  }
-}
-
 export class GeminiAgentRunner {
   stream(sendChunk: StreamingCallback<string>, chunk: Buffer) {
     const bufString = chunk.toString("utf-8");
@@ -369,7 +207,6 @@ export class GeminiAgentRunner {
     const startTime = Date.now();
     const geminiDir = path.join(options.workspaceDir, ".gemini");
     const artifactsDir = path.join(options.workspaceDir, `artifacts`);
-    const settingsFile = path.join(geminiDir, "settings.json");
     const args = [
       "-p",
       options.prompt,
@@ -387,35 +224,11 @@ export class GeminiAgentRunner {
       args,
       async (args: string[]): Promise<AgentRunnerResponse> => {
         try {
-          const settings = await prepareWorkspace(
-            options,
-            geminiDir,
-            artifactsDir,
-            settingsFile
-          );
+          const telemetryApiUrl = process.env["GENKIT_TELEMETRY_SERVER"]!;
+          const otlpEndpoint = `${telemetryApiUrl}/api/otlp/${options.traceId}/${options.spanId}`;
+          console.log(`OTLP: ${otlpEndpoint}`);
 
-          const telemetryApiUrl = await startGenkitTelemetry(
-            options.workspaceDir
-          );
-          if (!telemetryApiUrl) {
-            throw new Error("Could not find Genkit telemetry URL");
-          }
-          const otlpEndpoint = `${telemetryApiUrl}/api/otlp`;
-
-          settings.telemetry = {
-            enabled: true,
-            target: "local",
-            otlpEndpoint,
-            otlpProtocol: "http",
-          };
-
-          if (Object.keys(settings).length > 0) {
-            await fs.writeFile(settingsFile, JSON.stringify(settings, null, 2));
-          }
-
-          if (options.control) {
-            await disableGenkitExtension(options.workspaceDir);
-          }
+          await prepareForGemini(geminiDir, artifactsDir, otlpEndpoint);
 
           const { stdout, exitCode } = await runGemini(
             options,
@@ -425,11 +238,6 @@ export class GeminiAgentRunner {
                 this.stream(options.sendChunk, chunk);
               }
             }
-          );
-
-          const traceId = await runTraceExporter(
-            options.workspaceDir,
-            process.env["GENKIT_TELEMETRY_SERVER"]!
           );
 
           const result = await processGeminiOutput(
@@ -448,105 +256,13 @@ export class GeminiAgentRunner {
           }
 
           // Return output to track in custom span
-          return { done: true, output: result.output, stats, traceId };
+          return { done: true, output: result.output, stats };
         } finally {
+          // Optionally clean up the workspace.
           // await fs.rm(geminiDir, { recursive: true, force: true });
         }
       }
     );
     return agentOut;
   }
-}
-
-async function parseTelemetryLog(
-  logPath: string,
-  debug: (message: string) => void
-): Promise<any> {
-  let content: string;
-  try {
-    content = await fs.readFile(logPath, "utf-8");
-  } catch (e: any) {
-    if (e.code === "ENOENT") {
-      return undefined;
-    }
-    throw e;
-  }
-
-  const stats: any = {
-    requests: 0,
-    inputTokens: 0,
-    outputTokens: 0,
-    cachedInputTokens: 0,
-    durationSeconds: 0,
-  };
-
-  const lines = content.split("\n");
-  let firstHrTime: [number, number] | undefined;
-  let lastHrTime: [number, number] | undefined;
-  let inObject = false;
-  let currentObjectLines: string[] = [];
-
-  for (const line of lines) {
-    if (line.startsWith("{")) {
-      inObject = true;
-      currentObjectLines = [line];
-    } else if (inObject) {
-      currentObjectLines.push(line);
-    }
-
-    if (line.startsWith("}") && inObject) {
-      inObject = false;
-      try {
-        const obj = JSON.parse(currentObjectLines.join("\n"));
-        currentObjectLines = [];
-
-        if (obj.hrTime) {
-          if (!firstHrTime) {
-            firstHrTime = obj.hrTime;
-          }
-          lastHrTime = obj.hrTime;
-        }
-
-        if (obj.attributes?.["event.name"] === "gemini_cli.api_response") {
-          stats.requests++;
-        }
-
-        if (obj.attributes) {
-          for (const key in obj.attributes) {
-            if (key.endsWith("_token_count")) {
-              const val = obj.attributes[key];
-              if (typeof val === "number") {
-                if (key === "input_token_count") {
-                  stats.inputTokens += val;
-                } else if (key === "output_token_count") {
-                  stats.outputTokens += val;
-                } else if (key === "cached_content_token_count") {
-                  stats.cachedInputTokens += val;
-                }
-              }
-            }
-          }
-        }
-      } catch (e: any) {
-        debug(`Error parsing telemetry object: ${e.message}\n`);
-      }
-    }
-  }
-
-  if (firstHrTime && lastHrTime) {
-    const start = firstHrTime[0] + firstHrTime[1] / 1e9;
-    const end = lastHrTime[0] + lastHrTime[1] / 1e9;
-    stats.durationSeconds = end - start;
-  }
-
-  if (
-    stats.requests > 0 ||
-    stats.inputTokens > 0 ||
-    stats.outputTokens > 0 ||
-    stats.cachedInputTokens > 0
-  ) {
-    return stats;
-  }
-
-  return undefined;
 }

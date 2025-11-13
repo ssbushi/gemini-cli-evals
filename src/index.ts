@@ -117,18 +117,3 @@ export const runAgentControl = ai.defineFlow(
     return await runAgent({ ...input, control: true, }, { onChunk: sendChunk });
   }
 );
-
-
-/**
- * A dummy wrapper for the runAgent flow to mark these as "control" runs.
- */
-export const dummy = ai.defineFlow(
-  {
-    name: "dummy",
-    inputSchema: z.string(),
-    outputSchema: z.string(),
-  },
-  async (input, { sendChunk }) => {
-    return "Yellow!";
-  }
-);

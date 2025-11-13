@@ -1,5 +1,11 @@
 import fs from "fs/promises";
 
+/**
+ * Parses a telemetry log file to extract usage statistics.
+ * @param logPath The path to the telemetry log file.
+ * @param debug A function to log debug messages.
+ * @returns A promise that resolves with the parsed statistics, or undefined if the file does not exist or contains no relevant data.
+ */
 export async function parseTelemetryLog(
   logPath: string,
   debug: (message: string) => void

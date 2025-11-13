@@ -8,6 +8,9 @@ import { ai } from "./genkit";
 export * from "./genkit";
 export * from "./eval-actions";
 
+/**
+ * The schema for a test case.
+ */
 const TestSchema = z.object({
   name: z.string(),
   description: z.string().optional(),
@@ -16,12 +19,18 @@ const TestSchema = z.object({
   prompt: z.string(),
 });
 
+/**
+ * The input schema for the runAgent flow.
+ */
 const RunAgentInputSchema = z.object({
   workspaceDir: z.string(),
   control: z.boolean().optional(),
   test: TestSchema,
 });
 
+/**
+ * The output schema for the runAgent flow.
+ */
 const RunAgentOutputSchema = z.object({
   workspaceDir: z.string(),
   success: z.boolean(),
@@ -32,6 +41,9 @@ const POSTAMBLE = `\n=== Additional Instructions
   - abort if you can't fix an issue after three attempts
   - do not try to directly run generated scripts to test behavior`;
 
+/**
+ * Runs the Gemini agent.
+ */
 export const runAgent = ai.defineFlow(
   {
     name: "runAgent",
@@ -81,11 +93,10 @@ export const runAgent = ai.defineFlow(
       clearTimeout(timeout);
     }
 
-    await ai.run("index-content", test.prompt, async (_): Promise<string> => {
-      return fileContent;
+    await ai.run("index-content", test.prompt, async (): Promise<string> => {
+      return fileContent!;
     });
 
-    console.log(`\n--- End of agent ---`);
     return {
       workspaceDir: testWorkspace,
       success,
@@ -93,14 +104,31 @@ export const runAgent = ai.defineFlow(
   }
 );
 
-/** Dummy wrapper to mark these as "control" */
+/**
+ * A dummy wrapper for the runAgent flow to mark these as "control" runs.
+ */
 export const runAgentControl = ai.defineFlow(
   {
-    name: "runAgentControl",
+    name: "flash-runAgent",
     inputSchema: RunAgentInputSchema,
     outputSchema: RunAgentOutputSchema,
   },
   async (input, { sendChunk }) => {
-    return await runAgent({ ...input }, { onChunk: sendChunk });
+    return await runAgent({ ...input, control: true, }, { onChunk: sendChunk });
+  }
+);
+
+
+/**
+ * A dummy wrapper for the runAgent flow to mark these as "control" runs.
+ */
+export const dummy = ai.defineFlow(
+  {
+    name: "dummy",
+    inputSchema: z.string(),
+    outputSchema: z.string(),
+  },
+  async (input, { sendChunk }) => {
+    return "Yellow!";
   }
 );

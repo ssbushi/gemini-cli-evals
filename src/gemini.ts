@@ -4,25 +4,50 @@ import { Genkit, StreamingCallback } from "genkit";
 import path from "path";
 import { parseTelemetryLog } from "./utils";
 
+/**
+ * Options for the Gemini agent runner.
+ */
 export interface AgentRunnerOptions {
+  /** An instance of the Genkit AI client. */
   ai: Genkit;
+  /** The directory where the agent will run. */
   workspaceDir: string;
+  /** The prompt to send to the agent. */
   prompt: string;
+  /** Whether this is a control run. */
+  control?: boolean;
+  /** An optional AbortSignal to cancel the agent run. */
   signal?: AbortSignal;
+  /** An optional callback to stream chunks of the agent's output. */
   sendChunk?: StreamingCallback<string>;
+  /** The ID of the trace for this agent run. */
   traceId: string;
+  /** The ID of the span for this agent run. */
   spanId: string;
 }
 
+/**
+ * The response from the Gemini agent runner.
+ */
 export interface AgentRunnerResponse {
+  /** Whether the agent run is complete. */
   done?: boolean;
+  /** The exit code of the agent process. */
   exitCode?: number;
+  /** The output of the agent run. */
   output?: string;
-  /** usage information about the run, only provided on last chunk */
+  /** Usage information about the run, only provided on the last chunk. */
   stats?: any;
+  /** The ID of the trace for this agent run. */
   traceId?: string;
 }
 
+/**
+ * Prepares the Gemini environment by creating necessary directories and configuration files.
+ * @param geminiDir The directory to store Gemini configuration.
+ * @param artifactsDir The directory to store artifacts from the agent run.
+ * @param otlpEndpoint The OTLP endpoint for telemetry.
+ */
 async function prepareForGemini(
   geminiDir: string,
   artifactsDir: string,
@@ -50,6 +75,13 @@ async function prepareForGemini(
   await fs.writeFile(settingsFile, JSON.stringify(settings, null, 2));
 }
 
+/**
+ * Runs the Gemini agent as a child process.
+ * @param options The options for the agent runner.
+ * @param args The arguments to pass to the Gemini agent.
+ * @param onChunk A callback to handle chunks of the agent's output.
+ * @returns A promise that resolves with the stdout, stderr, and exit code of the agent process.
+ */
 async function runGemini(
   options: AgentRunnerOptions,
   args: string[],
@@ -60,27 +92,19 @@ async function runGemini(
     env: {
       ...process.env,
       GEMINI_DEV_TRACING: "true",
+      GEMINI_MODEL: options.control ? "gemini-2.5-flash" : undefined,
     },
     stdio: ["pipe", "pipe", "pipe"],
   });
-  console.log("gemini", args, {
-    cwd: options.workspaceDir,
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-
   const stdoutChunks: Buffer[] = [];
   const stderrChunks: Buffer[] = [];
 
   child.stdout?.on("data", (chunk: Buffer) => {
     stdoutChunks.push(chunk);
-    console.log("chunk out");
-    console.log(chunk.toString("utf-8"));
     onChunk(chunk);
   });
   child.stderr?.on("data", (chunk: Buffer) => {
     stderrChunks.push(chunk);
-    console.log("chunk err");
-    console.log(chunk.toString("utf-8"));
     onChunk(chunk);
   });
 
@@ -121,6 +145,14 @@ async function runGemini(
   return { stdout, stderr, exitCode };
 }
 
+/**
+ * Processes the output of the Gemini agent.
+ * @param stdout The stdout of the agent process.
+ * @param exitCode The exit code of the agent process.
+ * @param artifactsDir The directory where artifacts are stored.
+ * @param startTime The start time of the agent run.
+ * @returns A promise that resolves with the processed output and stats.
+ */
 async function processGeminiOutput(
   stdout: string,
   exitCode: number,
@@ -195,7 +227,15 @@ async function processGeminiOutput(
   return { output: "EMPTY", stats };
 }
 
+/**
+ * A class to run the Gemini agent.
+ */
 export class GeminiAgentRunner {
+  /**
+   * Streams the output of the Gemini agent, filtering out debug messages.
+   * @param sendChunk The callback to send the filtered output to.
+   * @param chunk The chunk of output from the agent.
+   */
   stream(sendChunk: StreamingCallback<string>, chunk: Buffer) {
     const bufString = chunk.toString("utf-8");
     if (!bufString.startsWith("[DEBUG]")) {
@@ -203,6 +243,11 @@ export class GeminiAgentRunner {
     }
   }
 
+  /**
+   * Runs the Gemini agent.
+   * @param options The options for the agent runner.
+   * @returns A promise that resolves with the response from the agent.
+   */
   async run(options: AgentRunnerOptions): Promise<AgentRunnerResponse> {
     const startTime = Date.now();
     const geminiDir = path.join(options.workspaceDir, ".gemini");
@@ -226,7 +271,6 @@ export class GeminiAgentRunner {
         try {
           const telemetryApiUrl = process.env["GENKIT_TELEMETRY_SERVER"]!;
           const otlpEndpoint = `${telemetryApiUrl}/api/otlp/${options.traceId}/${options.spanId}`;
-          console.log(`OTLP: ${otlpEndpoint}`);
 
           await prepareForGemini(geminiDir, artifactsDir, otlpEndpoint);
 

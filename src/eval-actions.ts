@@ -2,6 +2,9 @@ import { ai } from "./genkit";
 import { BaseEvalDataPoint } from "genkit/evaluator";
 import { spawn } from "child_process";
 
+/**
+ * An evaluator that checks if a TypeScript application compiles successfully.
+ */
 export const compilesEval = ai.defineEvaluator(
   {
     name: `clix/compiles`,
@@ -28,6 +31,9 @@ export const compilesEval = ai.defineEvaluator(
   }
 );
 
+/**
+ * An evaluator that checks if a command succeeds.
+ */
 export const commandSuccessEval = ai.defineEvaluator(
   {
     name: `clix/commandSuccess`,
@@ -42,7 +48,7 @@ export const commandSuccessEval = ai.defineEvaluator(
     const scores: number[] = [];
     const reasonings: string[] = [];
     for (const p of payloads) {
-      const { score, command, message } = await commandSuccess({
+      const { score, message } = await commandSuccess({
         workspaceDir,
         payload: p,
       });
@@ -69,6 +75,11 @@ export const commandSuccessEval = ai.defineEvaluator(
   }
 );
 
+/**
+ * Runs a command and checks if it succeeds.
+ * @param params The parameters for the command.
+ * @returns A promise that resolves with the score, command, and a message.
+ */
 export const commandSuccess = async (params: {
   workspaceDir: string;
   payload?: any;
@@ -88,7 +99,6 @@ export const commandSuccess = async (params: {
   const timeout =
     typeof payload === "object" && payload.timeout ? payload.timeout : 10000; // Default 10 second timeout
 
-  console.log(`\n--- Running evaluation command: ${command} ---\n`);
   const proc = spawn(command, {
     cwd: workspaceDir,
     stdio: ["ignore", "pipe", "pipe"],
@@ -104,12 +114,10 @@ export const commandSuccess = async (params: {
 
   proc.stdout?.on("data", (data) => {
     stdout += data.toString();
-    console.log("EVAL out --- ", data.toString());
   });
 
   proc.stderr?.on("data", (data) => {
     stderr += data.toString();
-    console.log("EVAL err --- ", data.toString());
   });
 
   // Create a timeout promise
@@ -122,13 +130,13 @@ export const commandSuccess = async (params: {
         }
       }, 1000);
       resolve(-1); // Return -1 to indicate timeout
-    }, 20000);
+    }, timeout);
   });
 
   // Wait for process to exit
   const exitCode = await Promise.race([
     new Promise<number>((resolve, reject) => {
-      proc.on("exit", (code, signal) => {
+      proc.on("exit", (code) => {
         resolve(code ?? 0);
       });
 
@@ -139,13 +147,17 @@ export const commandSuccess = async (params: {
     timeoutPromise,
   ]);
 
-  console.log(
-    `\n--- End of evaluation command: ${command} (Exit code: ${exitCode}) ---\n`
-  );
-
   const finalOut = stdout.slice(0, 40).length > 0 ? stdout.slice(0, 40) : "N/A";
-  const finalErr = stderr.slice(0, 40).length > 0 ? stdout.slice(0, 40) : "N/A";
+  const finalErr = stderr.slice(0, 40).length > 0 ? stderr.slice(0, 40) : "N/A";
   const cmdOutput = `\n\nSTDOUT:\n${finalOut}\n\nSTDERR:\n${finalErr}`;
+
+  await ai.run(
+    "command-stdio",
+    command,
+    async (): Promise<{ stdout: string; stderr: string }> => {
+      return { stdout, stderr };
+    }
+  );
 
   if (exitCode === -1) {
     return {

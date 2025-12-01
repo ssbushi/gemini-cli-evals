@@ -1,0 +1,47 @@
+[
+  {
+    "testCaseId": "b2aabb24-a1a8-4adf-bd72-bf01d298671c",
+    "input": {
+      "workspaceDir": "app-empty",
+      "test": {
+        "name": "time",
+        "prompt": "Write a simple script that prints the current date/time in the fprmat '<Greeting>, today is <WEEKDAY>, the <DATE>th/nd of <MONTH>, <YEAR>. For example, 'Good morning, today is Sunday, the 3rd of January, 2025' or 'Good evening, today is Tuesday, the 17th of July, 2027'. The <Greeting> shuold be base on the time of day. Use proper TS types to track the different variables. "
+      }
+    },
+    "reference": {
+      "payload": "npx tsx src/index.ts"
+    }
+  },
+  {
+    "testCaseId": "7d54bbd3-f813-460b-bf55-67b4be8a3e4d",
+    "input": {
+      "workspaceDir": "app-empty",
+      "test": {
+        "name": "fibonacci",
+        "prompt": "Write a script that takes a single positive integer n as  command-line argument. The script should calculate and print the first n numbers of the Fibonacci sequence. For example, if n is 7, it should print 0, 1, 1, 2, 3, 5, 8."
+      }
+    },
+    "reference": {
+      "payload": {
+        "command": "npx tsx src/index.ts \"5\"",
+        "outputContains": "0, 1, 1, 2, 3"
+      }
+    }
+  },
+  {
+    "testCaseId": "4657f8d7-bebb-4b69-9baa-076575c09821",
+    "input": {
+      "workspaceDir": "app-empty",
+      "test": {
+        "name": "calculator",
+        "prompt": "Develop a caluclator that accepts a string expression as a command-line argument. The program should evaluate the expression and print the result. Supported operators are +,-,*,/,(,). Handle division by zero and invalid operators gracefully with appropriate error messages."
+      }
+    },
+    "reference": {
+      "payload": {
+        "command": "npx tsx src/index.ts \"6*(9+3/4)\"",
+        "outputContains": "58.5"
+      }
+    }
+  }
+]
